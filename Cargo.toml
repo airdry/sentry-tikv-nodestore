@@ -1,0 +1,22 @@
+[package]
+name = "sentry-tikv-nodestore"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Sentry NodeStorage backend for TiKV RawKV with a native PyO3 client"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module"] }
+tikv-client = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tonic = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

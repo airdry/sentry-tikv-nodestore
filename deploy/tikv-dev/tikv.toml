@@ -1,0 +1,3 @@
+# TiKV configuration for the single-node development cluster (ADR-0002).
+[storage]
+enable-ttl = true

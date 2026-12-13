@@ -1,0 +1,9 @@
+/target/
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+*.egg-info/
+/deploy/tikv-dev/data/
