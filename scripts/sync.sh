@@ -11,4 +11,5 @@ rsync -az --delete \
     --exclude target --exclude .venv --exclude .git \
     --exclude __pycache__ --exclude .pytest_cache --exclude .ruff_cache \
     --exclude .import_linter_cache --exclude 'deploy/tikv-dev/data' \
+    --exclude '*.so' \
     ./ "$REMOTE:$REMOTE_DIR/"

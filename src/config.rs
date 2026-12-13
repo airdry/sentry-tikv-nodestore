@@ -19,7 +19,7 @@ pub(crate) struct RawClientConfig {
     pub keyspace: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum ConfigError {
     EmptyPdEndpoints,
     EmptyPdEndpoint,
@@ -40,10 +40,16 @@ impl fmt::Display for ConfigError {
                 write!(f, "duplicated PD endpoint {endpoint}")
             }
             Self::NonPositiveTimeout(timeout) => {
-                write!(f, "timeout must be a positive number of seconds, got {timeout}")
+                write!(
+                    f,
+                    "timeout must be a positive number of seconds, got {timeout}"
+                )
             }
             Self::ZeroGrpcMaxDecodingMessageSize => {
-                write!(f, "grpc_max_decoding_message_size must be greater than zero")
+                write!(
+                    f,
+                    "grpc_max_decoding_message_size must be greater than zero"
+                )
             }
             Self::IncompleteMTls { missing } => write!(
                 f,
@@ -70,11 +76,14 @@ impl RawClientConfig {
         if pd_endpoints.is_empty() {
             return Err(ConfigError::EmptyPdEndpoints);
         }
-        if pd_endpoints.iter().any(str::is_empty) {
+        if pd_endpoints.iter().any(|endpoint| endpoint.is_empty()) {
             return Err(ConfigError::EmptyPdEndpoint);
         }
         let mut unique = std::collections::HashSet::new();
-        if let Some(duplicate) = pd_endpoints.iter().find(|endpoint| !unique.insert(endpoint)) {
+        if let Some(duplicate) = pd_endpoints
+            .iter()
+            .find(|endpoint| !unique.insert(endpoint.as_str()))
+        {
             return Err(ConfigError::DuplicatePdEndpoint(duplicate.clone()));
         }
 
@@ -105,12 +114,18 @@ impl RawClientConfig {
         for (name, path) in tls_paths {
             if let Some(path) = path {
                 if !path.is_file() {
-                    return Err(ConfigError::UnreadableCertFile { name, path: path.clone() });
+                    return Err(ConfigError::UnreadableCertFile {
+                        name,
+                        path: path.clone(),
+                    });
                 }
             }
         }
 
-        if keyspace.as_ref().is_some_and(str::is_empty) {
+        if keyspace
+            .as_ref()
+            .is_some_and(|keyspace| keyspace.is_empty())
+        {
             return Err(ConfigError::EmptyKeyspace);
         }
 
@@ -129,9 +144,11 @@ impl RawClientConfig {
         let mut config = Config::default()
             .with_timeout(self.timeout)
             .with_grpc_max_decoding_message_size(self.grpc_max_decoding_message_size);
-        if let (Some(ca), Some(cert), Some(key)) =
-            (self.ca_path.as_ref(), self.cert_path.as_ref(), self.key_path.as_ref())
-        {
+        if let (Some(ca), Some(cert), Some(key)) = (
+            self.ca_path.as_ref(),
+            self.cert_path.as_ref(),
+            self.key_path.as_ref(),
+        ) {
             config = config.with_security(ca, cert, key);
         }
         if let Some(keyspace) = &self.keyspace {
@@ -155,7 +172,10 @@ mod tests {
         keyspace: Option<String>,
     ) -> Result<RawClientConfig, ConfigError> {
         RawClientConfig::new(
-            pd_endpoints.iter().map(|endpoint| (*endpoint).to_owned()).collect(),
+            pd_endpoints
+                .iter()
+                .map(|endpoint| (*endpoint).to_owned())
+                .collect(),
             timeout,
             grpc_max_decoding_message_size,
             ca_path,
@@ -173,13 +193,19 @@ mod tests {
     fn defaults_are_applied() {
         let cfg = valid().expect("valid config");
         assert_eq!(cfg.timeout, DEFAULT_TIMEOUT);
-        assert_eq!(cfg.grpc_max_decoding_message_size, DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE);
+        assert_eq!(
+            cfg.grpc_max_decoding_message_size,
+            DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE
+        );
         assert_eq!(cfg.keyspace, None);
     }
 
     #[test]
     fn empty_pd_endpoints_are_rejected() {
-        assert_eq!(config(&[], None, None, None, None, None, None), Err(ConfigError::EmptyPdEndpoints));
+        assert_eq!(
+            config(&[], None, None, None, None, None, None),
+            Err(ConfigError::EmptyPdEndpoints)
+        );
     }
 
     #[test]
@@ -193,19 +219,50 @@ mod tests {
     #[test]
     fn duplicated_pd_endpoint_is_rejected() {
         assert_eq!(
-            config(&["127.0.0.1:2379", "127.0.0.1:2379"], None, None, None, None, None, None),
-            Err(ConfigError::DuplicatePdEndpoint("127.0.0.1:2379".to_owned()))
+            config(
+                &["127.0.0.1:2379", "127.0.0.1:2379"],
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ),
+            Err(ConfigError::DuplicatePdEndpoint(
+                "127.0.0.1:2379".to_owned()
+            ))
         );
     }
 
     #[test]
     fn non_positive_timeout_is_rejected() {
-        for timeout in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        for timeout in [0.0, -1.0, f64::INFINITY] {
             assert_eq!(
-                config(&["127.0.0.1:2379"], Some(timeout), None, None, None, None, None),
+                config(
+                    &["127.0.0.1:2379"],
+                    Some(timeout),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None
+                ),
                 Err(ConfigError::NonPositiveTimeout(timeout))
             );
         }
+        // NaN is not equal to itself, so the NaN case asserts on the variant.
+        assert!(matches!(
+            config(
+                &["127.0.0.1:2379"],
+                Some(f64::NAN),
+                None,
+                None,
+                None,
+                None,
+                None
+            ),
+            Err(ConfigError::NonPositiveTimeout(t)) if t.is_nan()
+        ));
     }
 
     #[test]
@@ -221,7 +278,9 @@ mod tests {
         let ca = PathBuf::from("ca.pem");
         assert_eq!(
             config(&["127.0.0.1:2379"], None, None, Some(ca), None, None, None),
-            Err(ConfigError::IncompleteMTls { missing: "cert_path" })
+            Err(ConfigError::IncompleteMTls {
+                missing: "cert_path"
+            })
         );
     }
 
@@ -238,14 +297,25 @@ mod tests {
                 Some(path.clone()),
                 None
             ),
-            Err(ConfigError::UnreadableCertFile { name: "ca_path", path })
+            Err(ConfigError::UnreadableCertFile {
+                name: "ca_path",
+                path
+            })
         );
     }
 
     #[test]
     fn empty_keyspace_is_rejected() {
         assert_eq!(
-            config(&["127.0.0.1:2379"], None, None, None, None, None, Some(String::new())),
+            config(
+                &["127.0.0.1:2379"],
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(String::new())
+            ),
             Err(ConfigError::EmptyKeyspace)
         );
     }

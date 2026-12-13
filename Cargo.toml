@@ -11,10 +11,16 @@ name = "_native"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pyo3 = { version = "0.30", features = ["extension-module"] }
+pyo3 = { version = "0.30" }
 tikv-client = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tonic = "0.10"
+
+[dev-dependencies]
+# Unit tests drive PyO3 APIs directly, so `cargo test` needs a live
+# interpreter. The cdylib built by maturin does not see dev-dependencies and
+# keeps lazy initialization.
+pyo3 = { version = "0.30", features = ["auto-initialize"] }
 
 [profile.release]
 lto = "thin"

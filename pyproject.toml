@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "sentry-tikv-nodestore"
 version = "0.1.0"
 description = "Sentry NodeStorage backend for TiKV RawKV with a native PyO3 client"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = []
 
 [dependency-groups]
@@ -26,7 +26,7 @@ bindings = "pyo3"
 strip = true
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
@@ -36,18 +36,22 @@ ignore = ["D203", "D213"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]
 
+[tool.ruff.lint.isort]
+# The package lives under `python/` (maturin `python-source`), so ruff's
+# src-based first-party detection cannot find it on its own.
+known-first-party = ["sentry_tikv_nodestore"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ty.environment]
-python-version = "3.10"
+python-version = "3.12"
 
 [tool.ty.src]
 include = ["python", "tests"]
 
 [tool.deptry]
 known_first_party = ["sentry_tikv_nodestore"]
-source_directories = ["python", "tests"]
 
 [tool.importlinter]
 root_package = "sentry_tikv_nodestore"
@@ -55,7 +59,7 @@ root_package = "sentry_tikv_nodestore"
 [[tool.importlinter.contracts]]
 name = "Exceptions are the lowest layer; the raw client may only depend on them"
 type = "layers"
-layers = ["sentry_tikv_nodestore.exceptions", "sentry_tikv_nodestore.raw_client"]
+layers = ["sentry_tikv_nodestore.raw_client", "sentry_tikv_nodestore.exceptions"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

@@ -9,9 +9,7 @@ from sentry_tikv_nodestore import (
 )
 
 
-@pytest.mark.parametrize(
-    "error_type", [TiKVTimeoutError, TiKVConnectionError, TiKVServerError]
-)
+@pytest.mark.parametrize("error_type", [TiKVTimeoutError, TiKVConnectionError, TiKVServerError])
 def test_specific_errors_subclass_tikv_error(error_type: type[Exception]) -> None:
     assert issubclass(error_type, TiKVError)
 

@@ -1,15 +1,18 @@
 [tools]
-rust = "1.101.0"
+rust = "1.100.1"
 python = "3.12"
 uv = "0.7"
-cargo:cargo-machete = "0.10.1"
+"cargo:cargo-machete" = "0.10.1"
 
-[tasks]
-fmt-rust
+[env]
+# `cargo test` links against libpython, which the mise-managed CPython keeps in its LIBDIR.
+LD_LIBRARY_PATH = "{{ exec(command='scripts/python-libdir.sh') }}"
+
+[tasks."fmt-rust"]
 description = "Format Rust sources"
 run = "cargo fmt"
 
-lint-rust
+[tasks."lint-rust"]
 description = "cargo fmt --check, cargo clippy -D warnings, cargo machete"
 run = [
     "cargo fmt --check",
@@ -17,36 +20,36 @@ run = [
     "cargo machete",
 ]
 
-lint-python
+[tasks."lint-python"]
 description = "Ruff lint + format, ty, deptry, import-linter"
 run = [
     "uv run ruff check .",
     "uv run ruff format --check .",
     "uv run ty check",
-    "uv run deptry .",
+    "uv run deptry python tests",
     "uv run lint-imports",
 ]
 
-test-rust
+[tasks."test-rust"]
 description = "Rust unit tests"
 run = "cargo test"
 
-test-python
+[tasks."test-python"]
 description = "Offline Python tests (no TiKV cluster required)"
 run = "uv run pytest tests/python"
 
-test-integration
+[tasks."test-integration"]
 description = "Integration tests against TIKV_PD_ENDPOINTS"
 run = "uv run pytest tests/integration"
 
-check
+[tasks.check]
 description = "Full quality gate"
-depends_on = ["lint-rust", "lint-python", "test-rust", "test-python"]
+depends = ["lint-rust", "lint-python", "test-rust", "test-python"]
 
-sync
+[tasks.sync]
 description = "rsync the project to the kubernetes-box stand"
 run = "scripts/sync.sh"
 
-stand
+[tasks.stand]
 description = "Sync to the stand and run a mise task there (usage: mise run stand -- check)"
 run = "scripts/stand.sh"

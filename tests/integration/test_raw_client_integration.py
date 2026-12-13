@@ -5,7 +5,7 @@ import pytest
 
 from sentry_tikv_nodestore import RawClient
 
-PD_ENDPOINTS = os.environ.get("TIKV_PD_ENDPOINTS")
+PD_ENDPOINTS = os.environ.get("TIKV_PD_ENDPOINTS", "")
 
 pytestmark = [
     pytest.mark.integration,

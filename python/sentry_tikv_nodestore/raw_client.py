@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from os import PathLike
 
-from sentry_tikv_nodestore import _native
+# Import the extension submodule directly, not through the package root: the
+# root package imports `exceptions`, and the layering contract only allows the
+# raw client to depend on `exceptions` and `_native` directly.
+import sentry_tikv_nodestore._native as _native
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE = 32 * 1024 * 1024
