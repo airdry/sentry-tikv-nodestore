@@ -10,8 +10,9 @@ from os import PathLike
 # raw client to depend on `exceptions` and `_native` directly.
 import sentry_tikv_nodestore._native as _native
 
-DEFAULT_TIMEOUT_SECONDS = 10.0
-DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE = 32 * 1024 * 1024
+# Defined once in Rust (`src/config.rs`) and re-exported by the extension.
+DEFAULT_TIMEOUT_SECONDS = _native.DEFAULT_TIMEOUT_SECONDS
+DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE = _native.DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE
 
 
 class RawClient:
@@ -55,6 +56,10 @@ class RawClient:
                 keyspace=keyspace,
             )
         )
+
+    def __repr__(self) -> str:
+        """Mirror the native client, which lists the PD endpoints."""
+        return repr(self._native)
 
     def get(self, key: bytes) -> bytes | None:
         """Return the value stored under `key`, or `None` when it is absent."""

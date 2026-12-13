@@ -305,6 +305,39 @@ mod tests {
     }
 
     #[test]
+    fn complete_mtls_triple_is_accepted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cert = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"pem").expect("cert file");
+            path
+        };
+        let cfg = config(
+            &["127.0.0.1:2379"],
+            None,
+            None,
+            Some(cert("ca.pem")),
+            Some(cert("cert.pem")),
+            Some(cert("key.pem")),
+            None,
+        )
+        .expect("valid config");
+        let tikv = cfg.to_tikv_config();
+        assert_eq!(
+            tikv.ca_path.as_deref(),
+            Some(dir.path().join("ca.pem").as_path())
+        );
+        assert_eq!(
+            tikv.cert_path.as_deref(),
+            Some(dir.path().join("cert.pem").as_path())
+        );
+        assert_eq!(
+            tikv.key_path.as_deref(),
+            Some(dir.path().join("key.pem").as_path())
+        );
+    }
+
+    #[test]
     fn empty_keyspace_is_rejected() {
         assert_eq!(
             config(

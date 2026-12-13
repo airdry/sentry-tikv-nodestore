@@ -6,11 +6,11 @@ import pytest
 from sentry_tikv_nodestore import RawClient
 
 PD_ENDPOINTS = os.environ.get("TIKV_PD_ENDPOINTS", "")
+if not PD_ENDPOINTS:
+    # Fail loudly instead of skipping: a green run must mean the cluster was exercised.
+    raise RuntimeError("TIKV_PD_ENDPOINTS is not set; run via `mise run test-integration`")
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(not PD_ENDPOINTS, reason="TIKV_PD_ENDPOINTS is not set"),
-]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")
@@ -27,6 +27,10 @@ def test_put_get_delete_roundtrip(client: RawClient) -> None:
 
     client.delete(key)
     assert client.get(key) is None
+
+
+def test_repr_lists_pd_endpoints(client: RawClient) -> None:
+    assert repr(client) == f'RawClient(pd_endpoints=["{PD_ENDPOINTS}"])'
 
 
 def test_get_missing_key_returns_none(client: RawClient) -> None:

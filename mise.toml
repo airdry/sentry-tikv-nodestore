@@ -8,6 +8,14 @@ uv = "0.7"
 # `cargo test` links against libpython, which the mise-managed CPython keeps in its LIBDIR.
 LD_LIBRARY_PATH = "{{ exec(command='scripts/python-libdir.sh') }}"
 
+[tasks."build-extension"]
+description = "Compile the PyO3 extension into the venv (maturin develop, release profile)"
+run = "uv run maturin develop --release"
+
+[tasks."build-wheel"]
+description = "Build the abi3 release wheel into target/wheels"
+run = "uv run maturin build --release --out target/wheels"
+
 [tasks."fmt-rust"]
 description = "Format Rust sources"
 run = "cargo fmt"
@@ -36,15 +44,26 @@ run = "cargo test"
 
 [tasks."test-python"]
 description = "Offline Python tests (no TiKV cluster required)"
+depends = ["build-extension"]
 run = "uv run pytest tests/python"
 
+[tasks."tikv-dev-up"]
+description = "Start the single-node PD + TiKV dev cluster on the stand and wait until it is ready"
+run = "deploy/tikv-dev/up.sh"
+
+[tasks."tikv-dev-down"]
+description = "Stop the dev cluster and drop its data"
+run = "deploy/tikv-dev/down.sh"
+
 [tasks."test-integration"]
-description = "Integration tests against TIKV_PD_ENDPOINTS"
-run = "uv run pytest tests/integration"
+description = "Integration tests (Python + ignored Rust tests) against the single-node dev cluster"
+depends = ["build-extension", "tikv-dev-up"]
+env = { TIKV_PD_ENDPOINTS = "{{ exec(command='deploy/tikv-dev/endpoint.sh') }}" }
+run = ["uv run pytest tests/integration", "cargo test -- --ignored"]
 
 [tasks.check]
-description = "Full quality gate"
-depends = ["lint-rust", "lint-python", "test-rust", "test-python"]
+description = "Full quality gate (self-contained: builds the extension and the wheel first)"
+depends = ["lint-rust", "lint-python", "test-rust", "test-python", "build-wheel"]
 
 [tasks.sync]
 description = "rsync the project to the kubernetes-box stand"

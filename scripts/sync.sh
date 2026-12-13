@@ -13,3 +13,6 @@ rsync -az --delete \
     --exclude .import_linter_cache --exclude 'deploy/tikv-dev/data' \
     --exclude '*.so' \
     ./ "$REMOTE:$REMOTE_DIR/"
+# rsync never deletes excluded files, so a stale extension would keep passing
+# `test-python` after a source change. Drop it: `mise run build-extension` rebuilds.
+ssh "$REMOTE" "rm -f ~/$REMOTE_DIR/python/sentry_tikv_nodestore/*.so"

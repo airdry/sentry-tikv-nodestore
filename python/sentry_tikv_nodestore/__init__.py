@@ -1,5 +1,7 @@
 """Sentry NodeStorage backend for TiKV RawKV."""
 
+from __future__ import annotations
+
 from typing import TYPE_CHECKING
 
 from sentry_tikv_nodestore.exceptions import (
@@ -21,7 +23,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> object:
+def __getattr__(name: str) -> type[RawClient]:
     # `RawClient` wraps the compiled `_native` extension module, so it is
     # imported lazily: the pure-Python parts (the exception hierarchy) must
     # stay importable even where the extension is not built, e.g. under

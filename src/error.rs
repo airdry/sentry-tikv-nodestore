@@ -1,6 +1,5 @@
-use std::sync::OnceLock;
-
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::PyType;
 use tikv_client::Error as TikvClientError;
 use tonic::Code;
@@ -25,6 +24,10 @@ impl From<String> for ClientError {
     }
 }
 
+/// The exception classes of `sentry_tikv_nodestore.exceptions`.
+///
+/// They live in Python so the hierarchy stays importable without the extension
+/// and can be extended from pure Python; the native module only looks them up.
 struct ExceptionTypes {
     base: Py<PyType>,
     timeout: Py<PyType>,
@@ -32,35 +35,38 @@ struct ExceptionTypes {
     server: Py<PyType>,
 }
 
-static EXCEPTION_TYPES: OnceLock<ExceptionTypes> = OnceLock::new();
+// `PyOnceLock` (not `std::sync::OnceLock`): the stored `Py<PyType>` handles are
+// GIL-bound and are released at interpreter finalization.
+static EXCEPTION_TYPES: PyOnceLock<ExceptionTypes> = PyOnceLock::new();
 
-/// The exception classes live in the Python package (`exceptions.py`). Without
-/// `abi3` PyO3 could subclass `PyException` in Rust directly; keeping them in
-/// Python preserves the public exception surface for pure-Python users.
 fn exception_types(py: Python<'_>) -> PyResult<&'static ExceptionTypes> {
-    if let Some(types) = EXCEPTION_TYPES.get() {
-        return Ok(types);
-    }
+    EXCEPTION_TYPES.get_or_try_init(py, || load_exception_types(py))
+}
+
+/// Loads the exception classes without touching the cache.
+fn load_exception_types(py: Python<'_>) -> PyResult<ExceptionTypes> {
     let module = py.import("sentry_tikv_nodestore.exceptions")?;
     let load = |name: &str| -> PyResult<Py<PyType>> {
         Ok(module.getattr(name)?.cast_into::<PyType>()?.unbind())
     };
-    let types = ExceptionTypes {
+    Ok(ExceptionTypes {
         base: load("TiKVError")?,
         timeout: load("TiKVTimeoutError")?,
         connection: load("TiKVConnectionError")?,
         server: load("TiKVServerError")?,
-    };
-    Ok(EXCEPTION_TYPES.get_or_init(|| types))
+    })
 }
 
+/// Builds a `TiKVError` for an invalid configuration.
+///
+/// `TiKVError` is the only config-error surface: when the exception hierarchy
+/// itself cannot be imported, that import error is raised unchanged instead of
+/// masking it with a generic runtime error.
 pub(crate) fn config_error(py: Python<'_>, message: impl Into<String>) -> PyErr {
-    PyErr::from_type(
-        exception_types(py)
-            .map(|types| types.base.bind(py).clone())
-            .unwrap_or_else(|_| py.get_type::<pyo3::exceptions::PyRuntimeError>()),
-        message.into(),
-    )
+    match exception_types(py) {
+        Ok(types) => PyErr::from_type(types.base.bind(py).clone(), message.into()),
+        Err(err) => err,
+    }
 }
 
 /// Converts a client failure into the typed Python exception hierarchy.
@@ -71,50 +77,52 @@ pub(crate) fn to_pyerr(py: Python<'_>, err: ClientError) -> PyErr {
     };
     let (ty, message) = match err {
         ClientError::Runtime(message) => (&types.base, message),
-        ClientError::Tikv(err) => classify(types, *err),
+        ClientError::Tikv(err) => types.classify(*err),
     };
     PyErr::from_type(ty.bind(py).clone(), message)
 }
 
-fn classify(types: &ExceptionTypes, err: TikvClientError) -> (&Py<PyType>, String) {
-    match err {
-        TikvClientError::GrpcAPI(status) => classify_status(types, status),
-        // Transport-level failures: connection refused, TLS handshake, invalid endpoint URI.
-        TikvClientError::Grpc(_) | TikvClientError::Io(_) | TikvClientError::Url(_) => {
-            (&types.connection, err.to_string())
+impl ExceptionTypes {
+    fn classify(&self, err: TikvClientError) -> (&Py<PyType>, String) {
+        match err {
+            TikvClientError::GrpcAPI(status) => self.classify_status(status),
+            // Transport-level failures: connection refused, TLS handshake, invalid endpoint URI.
+            TikvClientError::Grpc(_) | TikvClientError::Io(_) | TikvClientError::Url(_) => {
+                (&self.connection, err.to_string())
+            }
+            // `tikv-client` swallows per-endpoint transport failures while validating PD
+            // endpoints and reports the aggregate as this internal error. The message is
+            // prefixed with the source location, so match on the phrase, not equality.
+            TikvClientError::InternalError { ref message }
+                if message.contains(PD_UNREACHABLE_MESSAGE) =>
+            {
+                (&self.connection, err.to_string())
+            }
+            TikvClientError::Channel(_)
+            | TikvClientError::Canceled(_)
+            | TikvClientError::JoinError(_)
+            | TikvClientError::InternalError { .. }
+            | TikvClientError::StringError(_)
+            | TikvClientError::InvalidSemver(_) => (&self.base, err.to_string()),
+            // Region, key, column family and keyspace rejections come from a live server.
+            _ => (&self.server, err.to_string()),
         }
-        // `tikv-client` swallows per-endpoint transport failures while validating PD
-        // endpoints and reports the aggregate as this internal error. The message is
-        // prefixed with the source location, so match on the phrase, not equality.
-        TikvClientError::InternalError { ref message }
-            if message.contains(PD_UNREACHABLE_MESSAGE) =>
-        {
-            (&types.connection, err.to_string())
+    }
+
+    fn classify_status(&self, status: tonic::Status) -> (&Py<PyType>, String) {
+        let message = status.to_string();
+        match status.code() {
+            // tonic reports gRPC deadline expiry as `Cancelled("Timeout expired")`.
+            Code::DeadlineExceeded | Code::Cancelled => (&self.timeout, message),
+            Code::Unavailable => (&self.connection, message),
+            // tonic wraps transport errors as `Unknown` with a "transport error" description.
+            Code::Unknown if message.contains("transport error") => (&self.connection, message),
+            _ => (&self.server, message),
         }
-        TikvClientError::Channel(_)
-        | TikvClientError::Canceled(_)
-        | TikvClientError::JoinError(_)
-        | TikvClientError::InternalError { .. }
-        | TikvClientError::StringError(_)
-        | TikvClientError::InvalidSemver(_) => (&types.base, err.to_string()),
-        // Region, key, column family and keyspace rejections come from a live server.
-        _ => (&types.server, err.to_string()),
     }
 }
 
 const PD_UNREACHABLE_MESSAGE: &str = "PD cluster failed to respond";
-
-fn classify_status(types: &ExceptionTypes, status: tonic::Status) -> (&Py<PyType>, String) {
-    let message = status.to_string();
-    match status.code() {
-        // tonic reports gRPC deadline expiry as `Cancelled("Timeout expired")`.
-        Code::DeadlineExceeded | Code::Cancelled => (&types.timeout, message),
-        Code::Unavailable => (&types.connection, message),
-        // tonic wraps transport errors as `Unknown` with a "transport error" description.
-        Code::Unknown if message.contains("transport error") => (&types.connection, message),
-        _ => (&types.server, message),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -144,7 +152,7 @@ mod tests {
                 path.call_method1("append", (&root,))
                     .expect("sys.path.append");
             }
-            f(py)
+            f(py);
         });
     }
 
@@ -243,6 +251,50 @@ mod tests {
             for specific in [&types.timeout, &types.connection, &types.server] {
                 assert!(specific.bind(py).is_subclass(types.base.bind(py)).unwrap());
             }
+        });
+    }
+
+    #[test]
+    fn repeated_initialization_returns_the_cached_types() {
+        python_test(|py| {
+            let first = exception_types(py).expect("exceptions module");
+            let fresh = load_exception_types(py).expect("exceptions module");
+            for (cached, reloaded) in [
+                (&first.base, &fresh.base),
+                (&first.timeout, &fresh.timeout),
+                (&first.connection, &fresh.connection),
+                (&first.server, &fresh.server),
+            ] {
+                assert!(cached.is(reloaded));
+            }
+        });
+    }
+
+    #[test]
+    fn config_error_is_a_tikv_error() {
+        python_test(|py| {
+            let err = config_error(py, "timeout must be positive");
+            assert_eq!(err.get_type(py).name().unwrap(), "TiKVError");
+            assert!(err.to_string().contains("timeout must be positive"));
+        });
+    }
+
+    #[test]
+    fn unimportable_exceptions_surface_the_import_error() {
+        python_test(|py| {
+            // `sys.modules[name] = None` makes `import name` raise `ModuleNotFoundError`.
+            let modules = py.import("sys").unwrap().getattr("modules").unwrap();
+            let name = "sentry_tikv_nodestore.exceptions";
+            let previous = modules.get_item(name).unwrap();
+            modules.set_item(name, py.None()).unwrap();
+            let result = load_exception_types(py);
+            modules.set_item(name, previous).unwrap();
+
+            let err = match result {
+                Ok(_) => panic!("import must fail"),
+                Err(err) => err,
+            };
+            assert!(err.is_instance_of::<pyo3::exceptions::PyImportError>(py));
         });
     }
 }
