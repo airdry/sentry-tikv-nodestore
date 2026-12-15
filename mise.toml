@@ -14,6 +14,9 @@ run = "uv run maturin develop --release"
 
 [tasks."build-wheel"]
 description = "Build the abi3 release wheel into target/wheels"
+# Both maturin invocations write target/maturin/lib_native.so; running them in
+# parallel (as `check` does) races on that file.
+depends = ["build-extension"]
 run = "uv run maturin build --release --out target/wheels"
 
 [tasks."fmt-rust"]

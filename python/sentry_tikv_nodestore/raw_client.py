@@ -9,6 +9,7 @@ from os import PathLike
 # root package imports `exceptions`, and the layering contract only allows the
 # raw client to depend on `exceptions` and `_native` directly.
 import sentry_tikv_nodestore._native as _native
+from sentry_tikv_nodestore.exceptions import TiKVError
 
 # Defined once in Rust (`src/config.rs`) and re-exported by the extension.
 DEFAULT_TIMEOUT_SECONDS = _native.DEFAULT_TIMEOUT_SECONDS
@@ -44,7 +45,12 @@ class RawClient:
         Raises:
             TiKVError: invalid configuration.
             TiKVConnectionError: no PD endpoint could be reached.
+            TiKVTimeoutError: connecting took longer than `timeout`.
         """
+        if isinstance(pd_endpoints, (str, bytes)):
+            raise TiKVError(
+                "PD endpoints must be a sequence of host:port strings, not a single string"
+            )
         return cls(
             _native.RawClient(
                 list(pd_endpoints),

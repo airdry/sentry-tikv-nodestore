@@ -9,6 +9,8 @@ pub(crate) enum ClientError {
     // Boxed: the tikv-client error enum is large, and `ClientError` is returned
     // from GIL-releasing closures where clippy flags oversized `Err` variants.
     Tikv(Box<TikvClientError>),
+    /// The configured timeout elapsed before the operation completed.
+    Timeout,
     Runtime(String),
 }
 
@@ -77,6 +79,7 @@ pub(crate) fn to_pyerr(py: Python<'_>, err: ClientError) -> PyErr {
     };
     let (ty, message) = match err {
         ClientError::Runtime(message) => (&types.base, message),
+        ClientError::Timeout => (&types.timeout, REQUEST_TIMED_OUT.to_owned()),
         ClientError::Tikv(err) => types.classify(*err),
     };
     PyErr::from_type(ty.bind(py).clone(), message)
@@ -123,6 +126,7 @@ impl ExceptionTypes {
 }
 
 const PD_UNREACHABLE_MESSAGE: &str = "PD cluster failed to respond";
+const REQUEST_TIMED_OUT: &str = "the request did not complete within the configured timeout";
 
 #[cfg(test)]
 mod tests {
@@ -241,6 +245,14 @@ mod tests {
         python_test(|py| {
             let err = ClientError::Runtime("no runtime".to_owned());
             assert_eq!(error_name(py, err), "TiKVError");
+        });
+    }
+
+    #[test]
+    fn elapsed_timeout_maps_to_timeout_error() {
+        python_test(|py| {
+            let err = ClientError::Timeout;
+            assert_eq!(error_name(py, err), "TiKVTimeoutError");
         });
     }
 

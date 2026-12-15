@@ -1,6 +1,8 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use pyo3::prelude::*;
+use tikv_client::Error as TikvClientError;
 use tikv_client::RawClient as TikvRawClient;
 
 use crate::config::RawClientConfig;
@@ -14,6 +16,7 @@ use crate::runtime::runtime;
 pub struct RawClient {
     client: TikvRawClient,
     pd_endpoints: Vec<String>,
+    timeout: Duration,
 }
 
 #[pymethods]
@@ -44,35 +47,50 @@ impl RawClient {
         .map_err(|err| config_error(py, err.to_string()))?;
         let tikv_config = config.to_tikv_config();
         let pd_endpoints = config.pd_endpoints.clone();
+        let timeout = config.timeout;
 
         let client = detached(py, || {
             let runtime = runtime()?;
-            Ok(runtime.block_on(TikvRawClient::new_with_config(
-                config.pd_endpoints,
-                tikv_config,
-            ))?)
+            // `tikv-client` 0.4 does not apply `Config::with_timeout` while
+            // establishing channels, so the deadline is enforced here.
+            block_on_timeout(runtime, timeout, async {
+                TikvRawClient::new_with_config(config.pd_endpoints, tikv_config).await
+            })
         })?;
 
         Ok(Self {
             client,
             pd_endpoints,
+            timeout,
         })
     }
 
     fn get(&self, py: Python<'_>, key: Vec<u8>) -> PyResult<Option<Vec<u8>>> {
-        detached(py, || Ok(runtime()?.block_on(self.client.get(key))?))
+        detached(py, || self.run(async { self.client.get(key).await }))
     }
 
     fn put(&self, py: Python<'_>, key: Vec<u8>, value: Vec<u8>) -> PyResult<()> {
-        detached(py, || Ok(runtime()?.block_on(self.client.put(key, value))?))
+        detached(py, || self.run(async { self.client.put(key, value).await }))
     }
 
     fn delete(&self, py: Python<'_>, key: Vec<u8>) -> PyResult<()> {
-        detached(py, || Ok(runtime()?.block_on(self.client.delete(key))?))
+        detached(py, || self.run(async { self.client.delete(key).await }))
     }
 
     fn __repr__(&self) -> String {
         format!("RawClient(pd_endpoints={:?})", self.pd_endpoints)
+    }
+}
+
+impl RawClient {
+    /// Drives one RawKV request on the shared runtime, bounded by the configured timeout.
+    ///
+    /// Lives outside `#[pymethods]`: PyO3 rejects generic functions there.
+    fn run<T>(
+        &self,
+        request: impl std::future::Future<Output = Result<T, TikvClientError>>,
+    ) -> Result<T, ClientError> {
+        block_on_timeout(runtime()?, self.timeout, request)
     }
 }
 
@@ -103,13 +121,31 @@ pub(crate) fn validate_config(
     .map(|_config| ())
 }
 
-/// Runs a blocking RawKV operation on the shared runtime with the GIL released
+/// Runs `operation` on the shared runtime with the GIL released
 /// and maps failures to the typed exception hierarchy.
 fn detached<T: Send>(
     py: Python<'_>,
     operation: impl FnOnce() -> Result<T, ClientError> + Send,
 ) -> PyResult<T> {
     py.detach(operation).map_err(|err| to_pyerr(py, err))
+}
+
+/// Blocks on `operation` until it finishes or `timeout` elapses.
+///
+/// `tikv-client` 0.4 ignores `Config::with_timeout` while connecting to PD and
+/// TiKV stores, so without this bound a blackholed endpoint hangs for as long as
+/// the OS TCP connect timeout.
+fn block_on_timeout<T>(
+    runtime: &tokio::runtime::Runtime,
+    timeout: Duration,
+    operation: impl std::future::Future<Output = Result<T, TikvClientError>>,
+) -> Result<T, ClientError> {
+    runtime.block_on(async {
+        match tokio::time::timeout(timeout, operation).await {
+            Ok(result) => result.map_err(ClientError::from),
+            Err(_elapsed) => Err(ClientError::Timeout),
+        }
+    })
 }
 
 #[cfg(test)]

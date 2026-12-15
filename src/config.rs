@@ -6,6 +6,10 @@ use tikv_client::Config;
 
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE: usize = 32 * 1024 * 1024;
+/// Upper bound for `timeout` in seconds. `Duration` holds at most 2^64 - 1
+/// whole seconds, and the largest f64 below 2^64 is 2^64 - 2048; anything
+/// larger overflows `Duration::try_from_secs_f64`.
+const MAX_TIMEOUT: f64 = 18_446_744_073_709_549_568.0;
 
 /// Validated connection options for a [`crate::raw_client::RawClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,8 +27,10 @@ pub(crate) struct RawClientConfig {
 pub(crate) enum ConfigError {
     EmptyPdEndpoints,
     EmptyPdEndpoint,
+    MalformedPdEndpoint(String),
     DuplicatePdEndpoint(String),
     NonPositiveTimeout(f64),
+    TimeoutOutOfRange(f64),
     ZeroGrpcMaxDecodingMessageSize,
     IncompleteMTls { missing: &'static str },
     UnreadableCertFile { name: &'static str, path: PathBuf },
@@ -36,6 +42,10 @@ impl fmt::Display for ConfigError {
         match self {
             Self::EmptyPdEndpoints => write!(f, "at least one PD endpoint is required"),
             Self::EmptyPdEndpoint => write!(f, "PD endpoints must be non-empty strings"),
+            Self::MalformedPdEndpoint(endpoint) => write!(
+                f,
+                "PD endpoint {endpoint:?} must be a host:port pair with a port between 1 and 65535"
+            ),
             Self::DuplicatePdEndpoint(endpoint) => {
                 write!(f, "duplicated PD endpoint {endpoint}")
             }
@@ -45,6 +55,10 @@ impl fmt::Display for ConfigError {
                     "timeout must be a positive number of seconds, got {timeout}"
                 )
             }
+            Self::TimeoutOutOfRange(timeout) => write!(
+                f,
+                "timeout must not exceed {MAX_TIMEOUT} seconds, got {timeout}"
+            ),
             Self::ZeroGrpcMaxDecodingMessageSize => {
                 write!(
                     f,
@@ -60,6 +74,35 @@ impl fmt::Display for ConfigError {
             }
             Self::EmptyKeyspace => write!(f, "keyspace must be a non-empty string"),
         }
+    }
+}
+
+/// Whether `endpoint` is a bare `host:port` pair with a valid port.
+///
+/// `tikv-client` prefixes the scheme itself, so a scheme in the endpoint would
+/// produce `http://http://...`; the host is left to the resolver. An IPv6
+/// literal must be bracketed, as in `[::1]:2379`.
+fn is_host_port(endpoint: &str) -> bool {
+    let (host, port) = if let Some(rest) = endpoint.strip_prefix('[') {
+        let Some((host, rest)) = rest.split_once(']') else {
+            return false;
+        };
+        let Some(port) = rest.strip_prefix(':') else {
+            return false;
+        };
+        (host, port)
+    } else {
+        match endpoint.split_once(':') {
+            Some(pair) => pair,
+            None => return false,
+        }
+    };
+    if host.is_empty() || host.contains(['/', ' ']) {
+        return false;
+    }
+    match port.parse::<u16>() {
+        Ok(port) => port != 0,
+        Err(_) => false,
     }
 }
 
@@ -79,6 +122,9 @@ impl RawClientConfig {
         if pd_endpoints.iter().any(|endpoint| endpoint.is_empty()) {
             return Err(ConfigError::EmptyPdEndpoint);
         }
+        if let Some(malformed) = pd_endpoints.iter().find(|endpoint| !is_host_port(endpoint)) {
+            return Err(ConfigError::MalformedPdEndpoint(malformed.clone()));
+        }
         let mut unique = std::collections::HashSet::new();
         if let Some(duplicate) = pd_endpoints
             .iter()
@@ -90,6 +136,9 @@ impl RawClientConfig {
         let timeout = timeout.unwrap_or_else(|| DEFAULT_TIMEOUT.as_secs_f64());
         if !timeout.is_finite() || timeout <= 0.0 {
             return Err(ConfigError::NonPositiveTimeout(timeout));
+        }
+        if timeout > MAX_TIMEOUT {
+            return Err(ConfigError::TimeoutOutOfRange(timeout));
         }
 
         let grpc_max_decoding_message_size =
@@ -131,7 +180,9 @@ impl RawClientConfig {
 
         Ok(Self {
             pd_endpoints,
-            timeout: Duration::from_secs_f64(timeout),
+            // Cannot fail: `timeout` is finite, positive and at most `MAX_TIMEOUT`.
+            timeout: Duration::try_from_secs_f64(timeout)
+                .expect("timeout was validated to fit in a Duration"),
             grpc_max_decoding_message_size,
             ca_path,
             cert_path,
@@ -263,6 +314,85 @@ mod tests {
             ),
             Err(ConfigError::NonPositiveTimeout(t)) if t.is_nan()
         ));
+    }
+
+    #[test]
+    fn malformed_pd_endpoints_are_rejected() {
+        for endpoint in [
+            "pd",
+            "pd:2379:1",
+            "http://pd:2379",
+            "pd:0",
+            "pd:99999",
+            "pd:abc",
+            " pd:2379",
+            "::1:2379",
+            "[::1]2379",
+        ] {
+            assert_eq!(
+                config(&[endpoint], None, None, None, None, None, None),
+                Err(ConfigError::MalformedPdEndpoint(endpoint.to_owned())),
+                "{endpoint}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_port_pd_endpoints_are_accepted() {
+        for endpoint in ["127.0.0.1:2379", "pd.example:2379", "pd-1:1", "[::1]:2379"] {
+            assert!(
+                config(&[endpoint], None, None, None, None, None, None).is_ok(),
+                "{endpoint}"
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_range_timeout_is_rejected() {
+        for timeout in [1e20, f64::MAX] {
+            assert_eq!(
+                config(
+                    &["127.0.0.1:2379"],
+                    Some(timeout),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None
+                ),
+                Err(ConfigError::TimeoutOutOfRange(timeout))
+            );
+        }
+    }
+
+    #[test]
+    fn largest_representable_timeout_is_accepted() {
+        let cfg = config(
+            &["127.0.0.1:2379"],
+            Some(MAX_TIMEOUT),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("valid config");
+        // The largest f64 below 2^64 is 2^64 - 2^11, the biggest value `Duration` holds.
+        assert_eq!(cfg.timeout.as_secs(), u64::MAX - 2047);
+        assert_eq!(cfg.timeout.subsec_nanos(), 0);
+        // The next f64 is 2^64 itself, which no `Duration` can represent.
+        assert_eq!(
+            config(
+                &["127.0.0.1:2379"],
+                Some(f64::from_bits(MAX_TIMEOUT.to_bits() + 1)),
+                None,
+                None,
+                None,
+                None,
+                None
+            ),
+            Err(ConfigError::TimeoutOutOfRange(2.0_f64.powi(64)))
+        );
     }
 
     #[test]

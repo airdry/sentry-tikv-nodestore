@@ -1571,6 +1571,7 @@ name = "sentry-tikv-nodestore"
 version = "0.1.0"
 dependencies = [
  "pyo3",
+ "tempfile",
  "tikv-client",
  "tokio",
  "tonic",
