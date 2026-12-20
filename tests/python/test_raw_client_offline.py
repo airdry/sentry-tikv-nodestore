@@ -226,3 +226,119 @@ def test_gil_spinner_harness_detects_a_held_gil(gil_spinner: list[int]) -> None:
         pass
 
     assert len(gil_spinner) == ticks_before
+
+
+class RecordingNative:
+    """Native stand-in that records every call and returns canned results."""
+
+    def __init__(self, result: object = None) -> None:
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+        self.result = result
+
+    def __getattr__(self, name: str) -> object:
+        def record(*args: object, **kwargs: object) -> object:
+            self.calls.append((name, args, kwargs))
+            return self.result
+
+        return record
+
+
+def test_put_with_ttl_delegates_to_the_native_client() -> None:
+    native = RecordingNative()
+    client = RawClient(cast("_native.RawClient", native))
+
+    client.put_with_ttl(b"k", b"v", 300)
+
+    assert native.calls == [("put_with_ttl", (b"k", b"v", 300), {})]
+
+
+def test_get_key_ttl_secs_delegates_to_the_native_client() -> None:
+    native = RecordingNative(result=42)
+    client = RawClient(cast("_native.RawClient", native))
+
+    assert client.get_key_ttl_secs(b"k") == 42
+    assert native.calls == [("get_key_ttl_secs", (b"k",), {})]
+
+
+def test_batch_get_delegates_to_the_native_client() -> None:
+    native = RecordingNative(result={b"k": b"v"})
+    client = RawClient(cast("_native.RawClient", native))
+
+    assert client.batch_get([b"k", b"missing"]) == {b"k": b"v"}
+    assert native.calls == [("batch_get", ([b"k", b"missing"],), {})]
+
+
+def test_batch_put_delegates_to_the_native_client() -> None:
+    native = RecordingNative()
+    client = RawClient(cast("_native.RawClient", native))
+
+    client.batch_put([(b"k1", b"v1"), (b"k2", b"v2")])
+
+    assert native.calls == [("batch_put", ([(b"k1", b"v1"), (b"k2", b"v2")],), {})]
+
+
+def test_batch_put_with_ttl_delegates_to_the_native_client() -> None:
+    native = RecordingNative()
+    client = RawClient(cast("_native.RawClient", native))
+
+    client.batch_put_with_ttl([(b"k", b"v")], 600)
+
+    assert native.calls == [("batch_put_with_ttl", ([(b"k", b"v")], 600), {})]
+
+
+def test_batch_delete_delegates_to_the_native_client() -> None:
+    native = RecordingNative()
+    client = RawClient(cast("_native.RawClient", native))
+
+    client.batch_delete([b"k1", b"k2"])
+
+    assert native.calls == [("batch_delete", ([b"k1", b"k2"],), {})]
+
+
+def test_delete_range_delegates_with_half_open_defaults() -> None:
+    native = RecordingNative()
+    client = RawClient(cast("_native.RawClient", native))
+
+    client.delete_range(b"a", b"z")
+
+    assert native.calls == [
+        ("delete_range", (b"a", b"z"), {"include_start": True, "include_end": False})
+    ]
+
+
+def test_scan_delegates_with_half_open_defaults() -> None:
+    native = RecordingNative(result=[(b"a", b"1")])
+    client = RawClient(cast("_native.RawClient", native))
+
+    assert client.scan(b"a", b"z", limit=5) == [(b"a", b"1")]
+    assert native.calls == [
+        (
+            "scan",
+            (b"a", b"z"),
+            {"include_start": True, "include_end": False, "reverse": False, "limit": 5},
+        )
+    ]
+
+
+def test_scan_keys_delegates_to_the_native_client() -> None:
+    native = RecordingNative(result=[b"a"])
+    client = RawClient(cast("_native.RawClient", native))
+
+    assert client.scan_keys(b"a", b"z", reverse=True) == [b"a"]
+    assert native.calls == [
+        (
+            "scan_keys",
+            (b"a", b"z"),
+            {"include_start": True, "include_end": False, "reverse": True, "limit": 1024},
+        )
+    ]
+
+
+def test_with_cf_delegates_to_the_native_client() -> None:
+    native = RecordingNative(result=object())
+    client = RawClient(cast("_native.RawClient", native))
+
+    bound = client.with_cf("write")
+
+    assert isinstance(bound, RawClient)
+    assert native.calls == [("with_cf", ("write",), {})]
