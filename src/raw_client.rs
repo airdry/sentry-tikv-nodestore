@@ -401,7 +401,7 @@ fn bound_range(
 
 /// Runs `operation` on the shared runtime with the GIL released
 /// and maps failures to the typed exception hierarchy.
-fn detached<T: Send>(
+pub(crate) fn detached<T: Send>(
     py: Python<'_>,
     operation: impl FnOnce() -> Result<T, ClientError> + Send,
 ) -> PyResult<T> {

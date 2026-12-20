@@ -8,4 +8,6 @@ REMOTE_DIR="projects/sentry-tikv-nodestore"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 scripts/sync.sh
-exec ssh -t "$REMOTE" "cd ~/$REMOTE_DIR && mise trust --quiet && mise run $*"
+# Non-interactive ssh does not source the remote profile, so the per-user tool
+# installs (mise, rustup) must be put on PATH explicitly.
+exec ssh -t "$REMOTE" "export PATH=\"\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH\"; cd ~/$REMOTE_DIR && mise trust --quiet && mise run $*"

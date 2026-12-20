@@ -161,3 +161,31 @@ class RawClient:
     def delete(self, key: bytes) -> None:
         """Remove `key`; deleting an absent key is a no-op."""
         self._native.delete(key)
+
+
+def validate_config(
+    pd_endpoints: Sequence[str],
+    *,
+    timeout: float | None = None,
+    grpc_max_decoding_message_size: int | None = None,
+    ca_path: str | PathLike[str] | None = None,
+    cert_path: str | PathLike[str] | None = None,
+    key_path: str | PathLike[str] | None = None,
+    keyspace: str | None = None,
+) -> None:
+    """Validate connection options without connecting.
+
+    Raises:
+        TiKVError: the options are invalid.
+    """
+    if isinstance(pd_endpoints, (str, bytes)):
+        raise TiKVError("PD endpoints must be a sequence of host:port strings, not a single string")
+    _native.validate_config(
+        list(pd_endpoints),
+        timeout=timeout,
+        grpc_max_decoding_message_size=grpc_max_decoding_message_size,
+        ca_path=ca_path,
+        cert_path=cert_path,
+        key_path=key_path,
+        keyspace=keyspace,
+    )

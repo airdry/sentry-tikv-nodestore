@@ -16,6 +16,7 @@ pyo3 = { version = "0.30", features = ["abi3-py312"] }
 tikv-client = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tonic = "0.10"
+zstd = "0.13"
 
 [dev-dependencies]
 tempfile = "3"

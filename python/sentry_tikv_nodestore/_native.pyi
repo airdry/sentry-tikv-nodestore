@@ -5,7 +5,10 @@ from os import PathLike
 
 DEFAULT_TIMEOUT_SECONDS: float
 DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE: int
+MAX_STORED_PAYLOAD_BYTES: int
 
+def compress_payload(data: bytes) -> bytes: ...
+def decompress_payload(data: bytes) -> bytes: ...
 def validate_config(
     pd_endpoints: Sequence[str],
     timeout: float | None = None,

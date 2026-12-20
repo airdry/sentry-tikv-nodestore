@@ -1,5 +1,6 @@
 mod config;
 mod error;
+mod payload;
 mod raw_client;
 mod runtime;
 
@@ -22,5 +23,11 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_class::<raw_client::RawClient>()?;
     m.add_function(wrap_pyfunction!(raw_client::validate_config, m)?)?;
+    m.add(
+        "MAX_STORED_PAYLOAD_BYTES",
+        payload::MAX_STORED_PAYLOAD_BYTES,
+    )?;
+    m.add_function(wrap_pyfunction!(payload::compress_payload, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::decompress_payload, m)?)?;
     Ok(())
 }

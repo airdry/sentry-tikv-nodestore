@@ -28,6 +28,9 @@ strip = true
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# `tests/fixtures/**` holds verbatim Sentry release snapshots; they are test
+# data, not this project's code, and keep Sentry's own style.
+extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 select = ["B", "C4", "D", "E", "F", "I", "PT", "RUF", "SIM", "UP", "W"]
@@ -49,17 +52,48 @@ python-version = "3.12"
 
 [tool.ty.src]
 include = ["python", "tests"]
+exclude = ["tests/fixtures"]
 
 [tool.deptry]
 known_first_party = ["sentry_tikv_nodestore"]
+
+[tool.deptry.per_rule_ignores]
+# The backend subclasses Sentry's NodeStorage; Sentry is the host application,
+# not a dependency of this plugin. `tests/` is excluded from the scan by
+# deptry's own defaults, so only `python/` is checked here.
+DEP001 = ["sentry"]
 
 [tool.importlinter]
 root_package = "sentry_tikv_nodestore"
 
 [[tool.importlinter.contracts]]
-name = "Exceptions are the lowest layer; the raw client may only depend on them"
+name = "Backend and config sit above the raw client, which sits above the exceptions"
 type = "layers"
-layers = ["sentry_tikv_nodestore.raw_client", "sentry_tikv_nodestore.exceptions"]
+layers = [
+    "sentry_tikv_nodestore.backend",
+    "sentry_tikv_nodestore.config",
+    "sentry_tikv_nodestore.raw_client",
+    "sentry_tikv_nodestore.exceptions",
+]
+
+[[tool.ty.overrides]]
+# The backend imports Sentry's NodeStorage base class, which only exists in the
+# host application; test conftests install a stand-in before importing it.
+include = ["python/sentry_tikv_nodestore/backend.py"]
+
+[tool.ty.overrides.rules]
+import-not-found = "ignore"
+
+[[tool.ty.overrides]]
+# The fixture loader builds dynamic module stand-ins (attributes on ModuleType,
+# specs that are Optional at the type level but guarded at runtime); the
+# dynamicism is the point, so the static checks are silenced for it.
+include = ["tests/real_sentry_base.py"]
+
+[tool.ty.overrides.rules]
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
+invalid-argument-type = "ignore"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
