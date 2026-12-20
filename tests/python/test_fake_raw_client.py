@@ -2,6 +2,7 @@
 
 import pytest
 
+from sentry_tikv_nodestore.exceptions import TiKVError
 from tests.fake_raw_client import FakeRawClient
 
 
@@ -99,7 +100,7 @@ def test_scan_in_reverse_returns_descending_keys(client: FakeRawClient) -> None:
 
 
 def test_scan_in_reverse_with_an_unbounded_end_is_rejected(client: FakeRawClient) -> None:
-    with pytest.raises(ValueError, match="reverse scan requires an explicit `end`"):
+    with pytest.raises(TiKVError, match="reverse scan requires an explicit `end`"):
         client.scan_keys(b"a", None, reverse=True)
 
 
@@ -111,5 +112,5 @@ def test_with_cf_isolates_data(client: FakeRawClient) -> None:
 
 
 def test_with_cf_rejects_an_unknown_column_family(client: FakeRawClient) -> None:
-    with pytest.raises(ValueError, match="nope"):
+    with pytest.raises(TiKVError, match="nope"):
         client.with_cf("nope")

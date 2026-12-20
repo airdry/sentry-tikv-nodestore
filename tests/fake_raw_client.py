@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from sentry_tikv_nodestore.exceptions import TiKVError
+
 COLUMN_FAMILIES = frozenset({"default", "write", "lock"})
 
 
@@ -135,7 +137,7 @@ class FakeRawClient:
     def with_cf(self, cf: str) -> FakeRawClient:
         """Return a client bound to column family `cf` (`default`, `write` or `lock`)."""
         if cf not in COLUMN_FAMILIES:
-            raise ValueError(f"unknown column family {cf!r}")
+            raise TiKVError(f"unknown column family {cf!r}")
         view = FakeRawClient(clock=self._clock)
         view._store = self._store
         view._cf = cf
@@ -165,8 +167,8 @@ class FakeRawClient:
         limit: int | None = None,
     ) -> list[bytes]:
         if reverse and end is None:
-            raise ValueError("reverse scan requires an explicit `end` key")
-        keys = sorted(key for key in self._entries() if self._live(key) is not None)
+            raise TiKVError("reverse scan requires an explicit `end` key")
+        keys = sorted(key for key in list(self._entries()) if self._live(key) is not None)
         if start is not None:
             keys = [key for key in keys if key > start or (include_start and key == start)]
         if end is not None:
