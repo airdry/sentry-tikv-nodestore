@@ -3,7 +3,7 @@
 # Usage: scripts/stand.sh <mise task> [args...]
 set -euo pipefail
 
-REMOTE="${TIKV_STAND:-kubernetes-box}"
+REMOTE="${TIKV_STAND:-colima}"
 REMOTE_DIR="projects/sentry-tikv-nodestore"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

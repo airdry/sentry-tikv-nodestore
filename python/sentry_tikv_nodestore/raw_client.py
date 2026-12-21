@@ -1,4 +1,11 @@
-"""Thin synchronous wrapper over the native TiKV RawKV client."""
+"""Thin synchronous wrapper over the native TiKV RawKV client.
+
+Every storage operation emits an OpenTelemetry client span while
+``opentelemetry-api`` is importable (see :mod:`sentry_tikv_nodestore.telemetry`):
+``db.system="tikv"``, the operation name, the number of keys touched, and the
+stored payload byte sizes. Without ``opentelemetry-api`` the spans — and any
+overhead beyond one ``None`` check — disappear.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +16,7 @@ from os import PathLike
 # root package imports `exceptions`, and the layering contract only allows the
 # raw client to depend on `exceptions` and `_native` directly.
 import sentry_tikv_nodestore._native as _native
+import sentry_tikv_nodestore.telemetry as telemetry
 from sentry_tikv_nodestore.exceptions import TiKVError
 
 # Defined once in Rust (`src/config.rs`) and re-exported by the extension.
@@ -69,35 +77,61 @@ class RawClient:
 
     def get(self, key: bytes) -> bytes | None:
         """Return the value stored under `key`, or `None` when it is absent."""
-        return self._native.get(key)
+        with telemetry.otel_span("get", key_count=1) as span:
+            value = self._native.get(key)
+            if value is not None:
+                span.set_attribute("tikv.payload_bytes", len(value))
+            return value
 
     def put(self, key: bytes, value: bytes) -> None:
         """Store `value` under `key`, replacing any previous value."""
-        self._native.put(key, value)
+        with telemetry.otel_span("put", key_count=1, payload_bytes=len(value)):
+            self._native.put(key, value)
 
     def put_with_ttl(self, key: bytes, value: bytes, ttl_secs: int) -> None:
         """Store `value` under `key`, expiring it after `ttl_secs` seconds."""
-        self._native.put_with_ttl(key, value, ttl_secs)
+        with telemetry.otel_span("put_with_ttl", key_count=1, payload_bytes=len(value)) as span:
+            span.set_attribute("tikv.ttl_secs", ttl_secs)
+            self._native.put_with_ttl(key, value, ttl_secs)
 
     def get_key_ttl_secs(self, key: bytes) -> int | None:
         """Return the remaining lifetime of `key` in seconds, or `None` when it is absent."""
-        return self._native.get_key_ttl_secs(key)
+        with telemetry.otel_span("get_key_ttl_secs", key_count=1) as span:
+            ttl = self._native.get_key_ttl_secs(key)
+            if ttl is not None:
+                span.set_attribute("tikv.ttl_secs", ttl)
+            return ttl
 
     def batch_get(self, keys: Sequence[bytes]) -> dict[bytes, bytes]:
         """Return the values of `keys` that exist, keyed by key; absent keys are omitted."""
-        return self._native.batch_get(list(keys))
+        keys = list(keys)
+        with telemetry.otel_span("batch_get", key_count=len(keys)) as span:
+            found = self._native.batch_get(keys)
+            span.set_attribute("tikv.payload_bytes", sum(len(value) for value in found.values()))
+            return found
 
     def batch_put(self, pairs: Sequence[tuple[bytes, bytes]]) -> None:
         """Store every `(key, value)` pair, replacing any previous values."""
-        self._native.batch_put(list(pairs))
+        pairs = list(pairs)
+        size = sum(len(value) for _key, value in pairs)
+        with telemetry.otel_span("batch_put", key_count=len(pairs), payload_bytes=size):
+            self._native.batch_put(pairs)
 
     def batch_put_with_ttl(self, pairs: Sequence[tuple[bytes, bytes]], ttl_secs: int) -> None:
         """Store every `(key, value)` pair with the same expiry of `ttl_secs` seconds."""
-        self._native.batch_put_with_ttl(list(pairs), ttl_secs)
+        pairs = list(pairs)
+        size = sum(len(value) for _key, value in pairs)
+        with telemetry.otel_span(
+            "batch_put_with_ttl", key_count=len(pairs), payload_bytes=size
+        ) as span:
+            span.set_attribute("tikv.ttl_secs", ttl_secs)
+            self._native.batch_put_with_ttl(pairs, ttl_secs)
 
     def batch_delete(self, keys: Sequence[bytes]) -> None:
         """Remove every key in `keys`; absent keys are ignored."""
-        self._native.batch_delete(list(keys))
+        keys = list(keys)
+        with telemetry.otel_span("batch_delete", key_count=len(keys)):
+            self._native.batch_delete(keys)
 
     def delete_range(
         self,
@@ -108,7 +142,10 @@ class RawClient:
         include_end: bool = False,
     ) -> None:
         """Remove every key in `[start, end)`; `None` leaves that side unbounded."""
-        self._native.delete_range(start, end, include_start=include_start, include_end=include_end)
+        with telemetry.otel_span("delete_range"):
+            self._native.delete_range(
+                start, end, include_start=include_start, include_end=include_end
+            )
 
     def scan(
         self,
@@ -125,14 +162,19 @@ class RawClient:
         A reverse scan needs an explicit `end`: TiKV cannot locate the tail of an
         open-ended range.
         """
-        return self._native.scan(
-            start,
-            end,
-            include_start=include_start,
-            include_end=include_end,
-            reverse=reverse,
-            limit=limit,
-        )
+        with telemetry.otel_span("scan") as span:
+            span.set_attribute("tikv.limit", limit)
+            pairs = self._native.scan(
+                start,
+                end,
+                include_start=include_start,
+                include_end=include_end,
+                reverse=reverse,
+                limit=limit,
+            )
+            span.set_attribute("tikv.key_count", len(pairs))
+            span.set_attribute("tikv.payload_bytes", sum(len(value) for _key, value in pairs))
+            return pairs
 
     def scan_keys(
         self,
@@ -145,14 +187,18 @@ class RawClient:
         limit: int = 1024,
     ) -> list[bytes]:
         """Return up to `limit` keys in `[start, end)`, ordered by key; values are not fetched."""
-        return self._native.scan_keys(
-            start,
-            end,
-            include_start=include_start,
-            include_end=include_end,
-            reverse=reverse,
-            limit=limit,
-        )
+        with telemetry.otel_span("scan_keys") as span:
+            span.set_attribute("tikv.limit", limit)
+            keys = self._native.scan_keys(
+                start,
+                end,
+                include_start=include_start,
+                include_end=include_end,
+                reverse=reverse,
+                limit=limit,
+            )
+            span.set_attribute("tikv.key_count", len(keys))
+            return keys
 
     def with_cf(self, cf: str) -> RawClient:
         """Return a client bound to column family `cf` (`default`, `write` or `lock`)."""
@@ -160,7 +206,8 @@ class RawClient:
 
     def delete(self, key: bytes) -> None:
         """Remove `key`; deleting an absent key is a no-op."""
-        self._native.delete(key)
+        with telemetry.otel_span("delete", key_count=1):
+            self._native.delete(key)
 
 
 def validate_config(

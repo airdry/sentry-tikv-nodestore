@@ -35,3 +35,11 @@ _Avoid_: Tenant ID, database name
 **Retention**:
 The lifetime policy governing how long stored nodes remain readable before automatic expiry or manual cleanup of nodes older than a cutoff age.
 _Avoid_: Purge window, aging
+
+**Storage operation metric**:
+The `storage.<operation>.*` series (latency, size, compression_ratio, throughput, inverse_throughput) a nodestore round-trip records under Sentry's `measure_storage_operation`, tagged with `usecase` and `compression`.
+_Avoid_: Timing metric, size histogram
+
+**Nodestore error counter**:
+The `nodestore.tikv.error` and `nodestore.tikv.timeout` counters incremented when a storage round-trip fails, tagged with the NodeStorage-level operation.
+_Avoid_: Failure metric, alert counter

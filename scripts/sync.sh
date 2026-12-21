@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Rsync the project to the kubernetes-box stand (see AGENTS.md).
+# Rsync the project to the colima stand (see AGENTS.md).
 set -euo pipefail
 
-REMOTE="${TIKV_STAND:-kubernetes-box}"
+REMOTE="${TIKV_STAND:-colima}"
 REMOTE_DIR="projects/sentry-tikv-nodestore"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

@@ -15,9 +15,12 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from sentry_sdk import traces
+
 import sentry_tikv_nodestore._native as _native
+import sentry_tikv_nodestore.telemetry as telemetry
 from sentry_tikv_nodestore.config import TiKVConfig
-from sentry_tikv_nodestore.exceptions import TiKVError
+from sentry_tikv_nodestore.exceptions import TiKVError, TiKVTimeoutError
 from sentry_tikv_nodestore.raw_client import RawClient
 
 try:
@@ -128,42 +131,122 @@ class TiKVNodeStorage(NodeStorage):
 
     # --- NodeStorage byte-level contract ---------------------------------
 
-    def _get_bytes(self, id: str) -> bytes | None:
-        """Fetch the stored payload of `id`, or `None` when it is absent."""
-        stored = self.client.get(self._key(id))
-        return None if stored is None else _native.decompress_payload(stored)
+    def _record_error(self, operation: str, error: TiKVError) -> None:
+        """Count a failed storage operation in ``nodestore.tikv.*`` counters."""
+        telemetry.sentry_incr(
+            "nodestore.tikv.error", tags={"operation": operation, "type": type(error).__name__}
+        )
+        if isinstance(error, TiKVTimeoutError):
+            telemetry.sentry_incr("nodestore.tikv.timeout", tags={"operation": operation})
 
+    @traces.trace
+    def _get_bytes(self, id: str) -> bytes | None:
+        """Fetch the stored payload of `id`, or `None` when it is absent.
+
+        Like Sentry's built-in Bigtable backend, the latency metric encapsulates
+        the decompression, and both the compressed and the uncompressed size are
+        reported.
+        """
+        with telemetry.otel_span("nodestore.get", key_count=1) as span:
+            try:
+                with telemetry.measure_storage_operation("get", "nodestore") as emitter:
+                    stored = self.client.get(self._key(id))
+                    if stored is None:
+                        return None
+                    emitter.record_compressed_size(len(stored), telemetry.BACKEND_COMPRESSION)
+                    payload = _native.decompress_payload(stored)
+                    emitter.record_uncompressed_size(len(payload))
+                    span.set_attribute("tikv.payload_bytes", len(payload))
+                    return payload
+            except TiKVError as error:
+                self._record_error("get", error)
+                raise
+
+    @traces.trace
     def _get_bytes_multi(self, id_list: list[str]) -> dict[str, bytes | None]:
-        """Fetch payloads in one batched round-trip; absent IDs map to `None`."""
+        """Fetch payloads in one batched round-trip; absent IDs map to `None`.
+
+        Like Sentry's built-in Bigtable backend, the latency metric encapsulates
+        the decompression performed for the batch.
+        """
         if not id_list:
             return {}
         keys = {self._key(id): id for id in id_list}
-        found = self.client.batch_get(list(keys))
-        return {
-            id: _native.decompress_payload(found[key]) if key in found else None
-            for key, id in keys.items()
-        }
+        with telemetry.otel_span("nodestore.get_multi", key_count=len(keys)) as span:
+            try:
+                with telemetry.measure_storage_operation("get-multi", "nodestore"):
+                    found = self.client.batch_get(list(keys))
+                    payloads = {
+                        key: _native.decompress_payload(value) for key, value in found.items()
+                    }
+            except TiKVError as error:
+                self._record_error("get_multi", error)
+                raise
+            span.set_attribute("tikv.payload_bytes", sum(map(len, payloads.values())))
+            return {id: payloads.get(key) for key, id in keys.items()}
 
     def _set_bytes(self, id: str, data: bytes, ttl: timedelta | None = None) -> None:
-        """Compress `data` and store it under `id`, expiring per the effective TTL."""
-        stored = _native.compress_payload(data)
+        """Compress `data` and store it under `id`, expiring per the effective TTL.
+
+        Like Sentry's built-in Bigtable backend, the latency metric encapsulates
+        the compression, and both the compressed and the uncompressed size are
+        reported.
+        """
         key = self._key(id)
         ttl_secs = self._ttl_secs(ttl)
-        if ttl_secs is None:
-            self.client.put(key, stored)
-        else:
-            self.client.put_with_ttl(key, stored, ttl_secs)
+        with telemetry.otel_span("nodestore.set", key_count=1, payload_bytes=len(data)):
+            try:
+                with telemetry.measure_storage_operation("put", "nodestore") as emitter:
+                    stored = _native.compress_payload(data)
+                    emitter.record_uncompressed_size(len(data))
+                    emitter.record_compressed_size(len(stored), telemetry.BACKEND_COMPRESSION)
+                    if ttl_secs is None:
+                        self.client.put(key, stored)
+                    else:
+                        self.client.put_with_ttl(key, stored, ttl_secs)
+            except TiKVError as error:
+                self._record_error("set", error)
+                raise
 
     # --- NodeStorage public API -------------------------------------------
 
     def delete(self, id: str) -> None:
         """Delete the node `id`; deleting an absent node is a no-op."""
-        self.client.delete(self._key(id))
+        with (
+            traces.start_span(
+                name="nodestore.tikv.delete",
+                attributes={"sentry.op": "nodestore.tikv.delete"},
+            ),
+            telemetry.otel_span("nodestore.delete", key_count=1),
+        ):
+            try:
+                with telemetry.measure_storage_operation("delete", "nodestore"):
+                    self.client.delete(self._key(id))
+            except TiKVError as error:
+                self._record_error("delete", error)
+                raise
 
     def delete_multi(self, id_list: list[str]) -> None:
         """Delete every node in one batched round-trip."""
-        if id_list:
-            self.client.batch_delete([self._key(id) for id in id_list])
+        if not id_list:
+            return
+        keys = [self._key(id) for id in id_list]
+        with (
+            traces.start_span(
+                name="nodestore.tikv.delete_multi",
+                attributes={
+                    "sentry.op": "nodestore.tikv.delete_multi",
+                    "num_ids": len(id_list),
+                },
+            ),
+            telemetry.otel_span("nodestore.delete_multi", key_count=len(keys)),
+        ):
+            try:
+                with telemetry.measure_storage_operation("delete-multi", "nodestore"):
+                    self.client.batch_delete(keys)
+            except TiKVError as error:
+                self._record_error("delete_multi", error)
+                raise
 
     def cleanup(self, cutoff_timestamp: datetime) -> None:
         """No-op: retention is enforced by native RawKV TTL (ADR-0002)."""

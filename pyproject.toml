@@ -14,6 +14,10 @@ dev = [
     "deptry>=0.25",
     "import-linter>=2.17",
     "maturin>=1.16",
+    # OpenTelemetry stays a runtime-optional install: it is only listed here so
+    # the test suite can drive spans with a real in-memory tracer.
+    "opentelemetry-api>=1.24,<2",
+    "opentelemetry-sdk>=1.24,<2",
     "pytest>=9",
     "ruff>=0.17",
     "ty>=1.4",
@@ -59,22 +63,37 @@ known_first_party = ["sentry_tikv_nodestore"]
 
 [tool.deptry.per_rule_ignores]
 # The backend subclasses Sentry's NodeStorage; Sentry is the host application,
-# not a dependency of this plugin. `tests/` is excluded from the scan by
-# deptry's own defaults, so only `python/` is checked here.
-DEP001 = ["sentry"]
+# not a dependency of this plugin. OpenTelemetry is a runtime-optional install
+# guarded by try-imports, deliberately absent from the runtime dependencies.
+# `tests/` is excluded from the scan by deptry's own defaults, so only
+# `python/` is checked here.
+DEP001 = ["sentry", "sentry_sdk", "opentelemetry"]
+# OpenTelemetry is deliberately a dev-only (runtime-optional) import guarded
+# by try/except, so its presence in the dev group is not a misdeclaration.
+DEP004 = ["opentelemetry"]
 
 [tool.importlinter]
 root_package = "sentry_tikv_nodestore"
 
 [[tool.importlinter.contracts]]
-name = "Backend and config sit above the raw client, which sits above the exceptions"
+name = "Backend and config sit above the raw client, which sits above telemetry and the exceptions"
 type = "layers"
 layers = [
     "sentry_tikv_nodestore.backend",
     "sentry_tikv_nodestore.config",
     "sentry_tikv_nodestore.raw_client",
+    "sentry_tikv_nodestore.telemetry",
     "sentry_tikv_nodestore.exceptions",
 ]
+
+[[tool.ty.overrides]]
+# `telemetry` integrates with the Sentry host application and with the
+# runtime-optional OpenTelemetry API; both resolve at runtime behind
+# try-imports and never through the type checker's environment.
+include = ["python/sentry_tikv_nodestore/telemetry.py"]
+
+[tool.ty.overrides.rules]
+import-not-found = "ignore"
 
 [[tool.ty.overrides]]
 # The backend imports Sentry's NodeStorage base class, which only exists in the

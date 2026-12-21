@@ -69,7 +69,7 @@ description = "Full quality gate (self-contained: builds the extension and the w
 depends = ["lint-rust", "lint-python", "test-rust", "test-python", "build-wheel"]
 
 [tasks.sync]
-description = "rsync the project to the kubernetes-box stand"
+description = "rsync the project to the colima stand"
 run = "scripts/sync.sh"
 
 [tasks.stand]
