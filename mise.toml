@@ -1,8 +1,11 @@
 [tools]
 rust = "1.100.1"
 python = "3.12"
-uv = "0.7"
+# `uv audit` (PyPI/OSV vulnerability scan of uv.lock) shipped in 0.10; 0.14 is
+# the line verified on the stand.
+uv = "0.14"
 "cargo:cargo-machete" = "0.10.1"
+"github:EmbarkStudios/cargo-deny" = "0.22.3"
 
 [env]
 # `cargo test` links against libpython, which the mise-managed CPython keeps in its LIBDIR.
@@ -67,6 +70,24 @@ run = ["uv run pytest tests/integration", "cargo test -- --ignored"]
 [tasks.check]
 description = "Full quality gate (self-contained: builds the extension and the wheel first)"
 depends = ["lint-rust", "lint-python", "test-rust", "test-python", "build-wheel"]
+
+[tasks."audit-rust"]
+description = "cargo-deny policy checks: RustSec advisories, licenses, banned/duplicate crates"
+run = "cargo deny check"
+
+[tasks."audit-python"]
+description = "uv audit: PyPI/OSV vulnerabilities across the uv.lock dependency tree"
+run = "uv audit"
+
+[tasks.audit]
+description = "Security and license audit (online: fetches the RustSec and OSV databases, cached locally); kept out of the offline check gate"
+depends = ["audit-rust", "audit-python"]
+
+[tasks."test-smoke"]
+description = "Install the built wheel into a fresh venv (pip install --no-deps) and run a full TiKVNodeStorage cycle against the dev cluster"
+depends = ["build-wheel", "tikv-dev-up"]
+env = { TIKV_PD_ENDPOINTS = "{{ exec(command='deploy/tikv-dev/endpoint.sh') }}" }
+run = "scripts/smoke-test.sh"
 
 [tasks.sync]
 description = "rsync the project to the colima stand"

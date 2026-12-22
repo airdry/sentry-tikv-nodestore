@@ -1,0 +1,79 @@
+# cargo-deny policy for `mise run audit` (`cargo deny check`).
+#
+# The audit task is deliberately online: the advisories check fetches the
+# RustSec database (cached under $CARGO_HOME/advisory-dbs, so later runs work
+# offline via `cargo deny check --offline`), while `mise run check` stays
+# offline and audit-free.
+
+[graph]
+# The wheel targets Linux servers; check both server architectures and prune
+# everything else (windows/macos-only deps) out of the graph.
+targets = [
+    { triple = "aarch64-unknown-linux-gnu" },
+    { triple = "x86_64-unknown-linux-gnu" },
+]
+
+[advisories]
+# RustSec advisories and yanked crate versions fail the audit.
+yanked = "deny"
+# Every ignore below is a transitive advisory with no patched release inside
+# the semver requirements of the pinned dependency tree: tikv-client 0.4 pins
+# tonic 0.10, which pins the hyper 0.14 / rustls 0.21 / h2 0.3 / protobuf 2
+# stack. They are recorded here so the audit stays green while the pins hold,
+# and so any NEW advisory still fails `mise run audit`.
+ignore = [
+    { id = "RUSTSEC-2024-0437", reason = "protobuf 2.28.0 via tikv-client 0.4; no patched protobuf 2.x exists. The parser only sees PD/gRPC peer traffic from the trusted TiKV cluster, never user input." },
+    { id = "RUSTSEC-2026-0258", reason = "h2 0.3.27 via tonic 0.10/hyper 0.14 (pinned by tikv-client 0.4); patched only in h2 0.4. Reachable solely from TiKV cluster peers." },
+    { id = "RUSTSEC-2026-0098", reason = "rustls-webpki 0.101.7 via rustls 0.21 (tonic 0.10, pinned by tikv-client 0.4); no patched 0.101.x exists. Reachable only on optional TLS connections." },
+    { id = "RUSTSEC-2026-0099", reason = "rustls-webpki 0.101.7 via rustls 0.21 (tonic 0.10, pinned by tikv-client 0.4); no patched 0.101.x exists. Reachable only on optional TLS connections." },
+    { id = "RUSTSEC-2026-0104", reason = "rustls-webpki 0.101.7 via rustls 0.21 (tonic 0.10, pinned by tikv-client 0.4); no patched 0.101.x exists. Reachable only on optional TLS connections." },
+    { id = "RUSTSEC-2026-0346", reason = "rustls 0.21.12 via tokio-rustls 0.24/tonic 0.10 (pinned by tikv-client 0.4); no patched 0.21.x exists. Secrets leak only through custom ClientSessionStore Debug logging, which this client never does." },
+    { id = "RUSTSEC-2026-0349", reason = "rustls 0.21.12 via tokio-rustls 0.24/tonic 0.10 (pinned by tikv-client 0.4); no patched 0.21.x exists. Reachable only on optional TLS connections." },
+    { id = "RUSTSEC-2026-0382", reason = "rustls-webpki 0.101.7 via rustls 0.21 (tonic 0.10, pinned by tikv-client 0.4); no patched 0.101.x exists. Reachable only on optional TLS connections." },
+]
+
+[bans]
+# Duplicate crate versions fail the audit unless they are skipped below with a
+# recorded reason. Every current skip stems from one root cause: tikv-client
+# 0.4 pins the old tonic 0.10 / hyper 0.14 stack while the rest of the tree
+# (pyo3 and friends) uses the current one. When tikv-client moves to a modern
+# tonic, this whole list should shrink to empty.
+multiple-versions = "deny"
+skip = [
+    { crate = "base64@0.21.7", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current base64 elsewhere" },
+    { crate = "base64@0.22.1", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current base64 elsewhere" },
+    { crate = "bitflags@1.3.2", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current bitflags elsewhere" },
+    { crate = "getrandom@0.1.16", reason = "rand 0.7 (old tonic 0.10 stack, pinned by tikv-client 0.4) vs getrandom 0.2 elsewhere" },
+    { crate = "h2@0.3.27", reason = "hyper 0.14 (old tonic 0.10 stack, pinned by tikv-client 0.4) vs h2 0.4 elsewhere" },
+    { crate = "hashbrown@0.12.3", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current hashbrown elsewhere" },
+    { crate = "http@0.2.12", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current http elsewhere" },
+    { crate = "http-body@0.4.6", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current http-body elsewhere" },
+    { crate = "hyper@0.14.32", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs hyper 1.x elsewhere" },
+    { crate = "indexmap@1.9.3", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current indexmap elsewhere" },
+    { crate = "rand@0.7.3", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs rand 0.8 elsewhere" },
+    { crate = "rand_chacha@0.2.2", reason = "rand 0.7 (old tonic 0.10 stack, pinned by tikv-client 0.4) vs rand_chacha 0.3 elsewhere" },
+    { crate = "rand_core@0.5.1", reason = "rand 0.7 (old tonic 0.10 stack, pinned by tikv-client 0.4) vs rand_core 0.6 elsewhere" },
+    { crate = "socket2@0.5.10", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current socket2 elsewhere" },
+    { crate = "syn@1.0.109", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current syn elsewhere" },
+    { crate = "syn@2.0.119", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current syn elsewhere" },
+    { crate = "sync_wrapper@0.1.2", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs the current sync_wrapper elsewhere" },
+    { crate = "tower@0.4.13", reason = "old tonic 0.10 stack (pinned by tikv-client 0.4) vs tower 0.5 elsewhere" },
+]
+
+[licenses]
+# Permissive licenses only: the wheel ships inside Sentry's distribution.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[licenses.private]
+# This crate is internal (publish = false) and carries no license of its own;
+# only third-party dependencies are license-checked.
+ignore = true
