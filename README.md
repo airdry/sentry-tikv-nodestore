@@ -103,12 +103,15 @@ the PyPI project (owner/repository, workflow `release.yml`, environment
 `pypi`). Without it the OIDC exchange is rejected and the release fails
 safely; nothing is overwritten.
 
-CI (`.github/workflows/ci.yml`) runs the full gate on every push and PR: a
-`deps` job downloads all dependencies once (mise tools, cargo crates, uv
-packages) and warms the Actions cache, then the `check` job runs the
-aggregate `mise run check` gate (both linters including workflow linting
-with `actionlint` + `zizmor`, the Rust and Python test suites, and the abi3
-wheel build — mise executes them in parallel), while a separate `secrets`
-job runs a `trufflehog` scan over the full history (only verified-active
-secrets fail the build). Integration tests are not run in CI — they need a
+CI (`.github/workflows/ci.yml`) runs the full gate on every push and PR as
+parallel per-stage jobs, so the Actions UI shows exactly which stage
+failed: a `deps` job downloads all dependencies once (mise tools, cargo
+crates, uv packages) and warms the Actions cache, then `lint` (rust +
+python + workflow linting with `actionlint` + `zizmor`), `test-rust`,
+`test-python` (offline suite), `wheel` (abi3/maturin packaging) and
+`secrets` (a `trufflehog` scan over the full history; only verified-active
+secrets fail the build) run with `needs: deps`. There is no aggregate
+`check` job — it is exactly the union of the lint/test/wheel jobs, so it
+would duplicate them; the release workflow runs the full aggregate gate
+before publishing. Integration tests are not run in CI — they need a
 real TiKV cluster and run on the stand (`mise run stand -- test-integration`).
