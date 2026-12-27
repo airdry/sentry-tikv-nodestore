@@ -7,6 +7,11 @@ name: ci
 # a secrets scan. Integration tests are NOT run here: they need a real TiKV
 # cluster and run on the colima stand (`mise run test-integration`), not in
 # service containers.
+#
+# The `deps` job downloads every dependency exactly once (mise tools, cargo
+# crates, uv packages) and saves them to the Actions cache; the gate jobs
+# (`needs: deps`) restore those entries in the same run instead of
+# re-downloading the same artifacts five times in parallel.
 on:
   push:
     branches: ["**"]
@@ -16,7 +21,7 @@ permissions:
   contents: read
 
 jobs:
-  lint:
+  deps:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -31,12 +36,54 @@ jobs:
         with:
           cache: true
 
+      # shared-key makes the cache entry identical for every job of this
+      # workflow, so the gate jobs restore exactly what this job saved.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: ci
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
+
+      # Populates the caches saved by the steps above: uv sync fills
+      # ~/.cache/uv, cargo fetch fills the cargo registry.
+      - name: Warm dependency caches
+        run: |
+          mise run setup
+          mise exec -- cargo fetch --locked
+
+  lint:
+    needs: deps
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
+        with:
+          cache: true
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: ci
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
+
       # Both linters plus the workflow files themselves (actionlint for
       # syntax/logic, zizmor for security anti-patterns).
       - name: Lint
         run: mise run lint
 
   test-rust:
+    needs: deps
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -47,18 +94,15 @@ jobs:
         with:
           cache: true
 
-      # Caches the cargo registry and the target/ dir keyed on Cargo.lock,
-      # so crates are not re-downloaded and recompiled from scratch.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          # `cargo test` links against libpython; the key must change when
-          # the toolchain (mise.toml) changes, not only with Cargo.lock.
-          key: mise-${{ hashFiles('mise.toml') }}
+          shared-key: ci
 
       - name: Rust unit tests
         run: mise run test-rust
 
   test-python:
+    needs: deps
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -69,14 +113,10 @@ jobs:
         with:
           cache: true
 
-      # build-extension compiles the native module, so the cargo cache pays
-      # off here too.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: mise-${{ hashFiles('mise.toml') }}
+          shared-key: ci
 
-      # Caches the uv package cache keyed on uv.lock, so `uv sync`/`uv run`
-      # do not re-download Python dependencies on every run.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
@@ -89,6 +129,7 @@ jobs:
         run: mise run test-python
 
   check:
+    needs: deps
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -101,7 +142,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: mise-${{ hashFiles('mise.toml') }}
+          shared-key: ci
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -115,6 +156,7 @@ jobs:
         run: mise run check
 
   secrets:
+    needs: deps
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
