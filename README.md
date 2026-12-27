@@ -103,7 +103,7 @@ the PyPI project (owner/repository, workflow `release.yml`, environment
 `pypi`). Without it the OIDC exchange is rejected and the release fails
 safely; nothing is overwritten.
 
-CI (`.github/workflows/ci.yml`) runs the full gate on every push and PR as
+CI (`.github/workflows/ci.yml`) runs the full gate on every pull request as
 parallel per-stage jobs, so the Actions UI shows exactly which stage
 failed: a `deps` job downloads all dependencies once (mise tools, cargo
 crates, uv packages) and warms the Actions cache, then `lint` (rust +

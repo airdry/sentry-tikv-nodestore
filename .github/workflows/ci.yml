@@ -17,9 +17,10 @@ name: ci
 # crates, uv packages) and saves them to the Actions cache; the gate jobs
 # (`needs: deps`) restore those entries in the same run instead of
 # re-downloading the same artifacts several times in parallel.
+# The gate runs only on pull requests: a push to main is verified by the
+# release workflow (mise run check + audit before publishing), and a
+# feature branch is worth checking only once it is proposed for merging.
 on:
-  push:
-    branches: ["**"]
   pull_request:
 
 permissions:
