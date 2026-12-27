@@ -81,6 +81,16 @@ AGENTS.md
 docs/agents/
 
 # ==============================================================================
+# Stand-only development infrastructure (local-only, never committed).
+# sync.sh rsyncs the working tree to the stand regardless of git, so these
+# files keep working there. Exception: scripts/python-libdir.sh stays
+# tracked — mise.toml [env] executes it on every mise run, including CI.
+# ==============================================================================
+/deploy/
+/scripts/*
+!/scripts/python-libdir.sh
+
+# ==============================================================================
 # Project-specific (sentry-tikv-nodestore)
 # ==============================================================================
 /target/
