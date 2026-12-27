@@ -6,6 +6,11 @@ python = "3.12"
 uv = "0.14"
 "cargo:cargo-machete" = "0.10.1"
 "github:EmbarkStudios/cargo-deny" = "0.22.3"
+# Workflow linting and secrets scanning (CI gates over .github/workflows and
+# the git history).
+actionlint = "1.7.12"
+zizmor = "1.33.1"
+trufflehog = "3.101.0"
 
 [env]
 # `cargo test` links against libpython, which the mise-managed CPython keeps in its LIBDIR.
@@ -82,6 +87,27 @@ run = "uv audit"
 [tasks.audit]
 description = "Security and license audit (online: fetches the RustSec and OSV databases, cached locally); kept out of the offline check gate"
 depends = ["audit-rust", "audit-python"]
+
+[tasks.setup]
+description = "Install project dependencies (uv sync of the dev group)"
+run = "uv sync"
+
+[tasks.lint]
+description = "All linters: Rust, Python and the GitHub Actions workflow files"
+depends = ["lint-rust", "lint-python", "lint-workflows"]
+
+[tasks."lint-workflows"]
+description = "actionlint (syntax/logic) + zizmor (security anti-patterns) over .github/workflows"
+run = [
+    # -config-file: on the stand the repo is synced without .git, so actionlint
+    # cannot discover .github/actionlint.yaml on its own.
+    "actionlint -color -config-file .github/actionlint.yaml .github/workflows/*.yml",
+    "zizmor --min-severity medium --no-online-audits .github/workflows",
+]
+
+[tasks."secrets-scan"]
+description = "trufflehog over the full git history; only verified-active secrets fail"
+run = "trufflehog git file://. --results=verified --fail --no-update"
 
 [tasks."test-smoke"]
 description = "Install the built wheel into a fresh venv (pip install --no-deps) and run a full TiKVNodeStorage cycle against the dev cluster"

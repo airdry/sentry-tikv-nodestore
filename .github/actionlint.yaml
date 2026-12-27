@@ -1,0 +1,6 @@
+# actionlint configuration: `ubuntu-26.04` is the current latest
+# GitHub-hosted runner image but is not yet in actionlint's bundled label
+# database, so it is declared here explicitly.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

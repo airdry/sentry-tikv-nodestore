@@ -87,3 +87,25 @@ All development and test runs happen on the stand via `colima ssh`; the
 - `mise run stand -- test-integration` — Python + Rust integration tests
   against the single-node dev cluster (`deploy/tikv-dev/`).
 - `mise run stand -- test-smoke` — wheel install smoke test described above.
+
+## Releases
+
+Releases are fully automatic: every push to `main` runs the release workflow
+(`.github/workflows/release.yml`), which executes the full quality gate
+(`mise run check`) and the security audit (`mise run audit`), then — if the
+version from `pyproject.toml` `[project].version` has not been released yet —
+builds the abi3 wheel with maturin, publishes it to PyPI via trusted
+publishing (OIDC, no stored credentials) and creates the GitHub Release
+tagged `v<version>` with generated notes.
+
+One-time setup on pypi.org: add the repository as a **trusted publisher** for
+the PyPI project (owner/repository, workflow `release.yml`, environment
+`pypi`). Without it the OIDC exchange is rejected and the release fails
+safely; nothing is overwritten.
+
+CI (`.github/workflows/ci.yml`) runs the full gate set on every push and PR:
+both linters plus workflow linting (`actionlint` + `zizmor`), the Rust and
+Python test suites, the aggregate `mise run check` gate, and a `trufflehog`
+secrets scan over the full history (only verified-active secrets fail the
+build). Integration tests are not run in CI — they need a real TiKV cluster
+and run on the stand (`mise run stand -- test-integration`).

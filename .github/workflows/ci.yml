@@ -1,0 +1,104 @@
+name: ci
+
+# Full quality gates on every push and PR. Unlike the reference
+# sentry-opensearch-nodestore CI (lint + offline unit tests only), this
+# workflow runs the complete gate set: both linters, both test suites, the
+# aggregate `mise run check` gate, workflow linting (actionlint + zizmor) and
+# a secrets scan. Integration tests are NOT run here: they need a real TiKV
+# cluster and run on the colima stand (`mise run test-integration`), not in
+# service containers.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Installs the tools pinned in mise.toml; versions cannot drift from
+      # local runs on the stand.
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
+        # Caching by the action would enable cache-poisoning attacks (zizmor).
+        with:
+          cache: false
+
+      # Both linters plus the workflow files themselves (actionlint for
+      # syntax/logic, zizmor for security anti-patterns).
+      - name: Lint
+        run: mise run lint
+
+  test-rust:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
+        # Caching by the action would enable cache-poisoning attacks (zizmor).
+        with:
+          cache: false
+
+      - name: Rust unit tests
+        run: mise run test-rust
+
+  test-python:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
+        # Caching by the action would enable cache-poisoning attacks (zizmor).
+        with:
+          cache: false
+
+      # Offline suite only: no TiKV cluster, integration tests stay on the
+      # stand.
+      - name: Python unit tests
+        run: mise run test-python
+
+  check:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
+        # Caching by the action would enable cache-poisoning attacks (zizmor).
+        with:
+          cache: false
+
+      # Aggregate gate: fmt, clippy, machete, ruff, ty, deptry,
+      # import-linter, cargo test, pytest and the abi3 wheel build.
+      - name: Full quality gate
+        run: mise run check
+
+  secrets:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history: trufflehog scans every commit, not just the diff.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
+        # Caching by the action would enable cache-poisoning attacks (zizmor).
+        with:
+          cache: false
+
+      # Only verified-active secrets fail the build; unverified candidates
+      # are reported but do not block.
+      - name: Scan history for leaked secrets
+        run: mise run secrets-scan
