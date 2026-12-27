@@ -9,7 +9,7 @@ use tikv_client::Error as TikvClientError;
 use tikv_client::RawClient as TikvRawClient;
 
 use crate::config::RawClientConfig;
-use crate::error::{config_error, to_pyerr, ClientError};
+use crate::error::{ClientError, config_error, to_pyerr};
 use crate::runtime::runtime;
 
 /// Synchronous RawKV client bound to a TiKV cluster.

@@ -1,7 +1,7 @@
 [package]
 name = "sentry-tikv-nodestore"
-version = "0.1.0"
-edition = "2021"
+version = "0.7.0"
+edition = "2024"
 rust-version = "1.85"
 description = "Sentry NodeStorage backend for TiKV RawKV with a native PyO3 client"
 publish = false
