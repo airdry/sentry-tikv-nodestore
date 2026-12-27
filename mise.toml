@@ -1,5 +1,8 @@
 [tools]
-rust = "1.100.1"
+# rustfmt/clippy are declared explicitly: mise's rustup install uses the
+# minimal profile, and `lint-rust` (cargo fmt/clippy) would fail on a fresh
+# CI runner without them.
+rust = { version = "1.100.1", components = ["rustfmt", "clippy"] }
 python = "3.12"
 # `uv audit` (PyPI/OSV vulnerability scan of uv.lock) shipped in 0.10; 0.14 is
 # the line verified on the stand.
