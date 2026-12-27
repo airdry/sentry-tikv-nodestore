@@ -1,17 +1,17 @@
 name: ci
 
-# Full quality gates on every push and PR. Unlike the reference
-# sentry-opensearch-nodestore CI (lint + offline unit tests only), this
-# workflow runs the complete gate set: both linters, both test suites, the
-# aggregate `mise run check` gate, workflow linting (actionlint + zizmor) and
-# a secrets scan. Integration tests are NOT run here: they need a real TiKV
-# cluster and run on the colima stand (`mise run test-integration`), not in
-# service containers.
+# Full quality gates on every push and PR. The `check` job runs the aggregate
+# `mise run check` gate, which already covers both linters (rust + python +
+# workflow files), both test suites (Rust and offline Python) and the abi3
+# wheel build — mise executes those dependencies in parallel, so they are not
+# duplicated as separate jobs. Integration tests are NOT run here: they need
+# a real TiKV cluster and run on the colima stand (`mise run
+# test-integration`), not in service containers.
 #
 # The `deps` job downloads every dependency exactly once (mise tools, cargo
 # crates, uv packages) and saves them to the Actions cache; the gate jobs
 # (`needs: deps`) restore those entries in the same run instead of
-# re-downloading the same artifacts five times in parallel.
+# re-downloading the same artifacts several times in parallel.
 on:
   push:
     branches: ["**"]
@@ -55,79 +55,6 @@ jobs:
           mise run setup
           mise exec -- cargo fetch --locked
 
-  lint:
-    needs: deps
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
-        with:
-          cache: true
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: ci
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-
-
-      # Both linters plus the workflow files themselves (actionlint for
-      # syntax/logic, zizmor for security anti-patterns).
-      - name: Lint
-        run: mise run lint
-
-  test-rust:
-    needs: deps
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
-        with:
-          cache: true
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: ci
-
-      - name: Rust unit tests
-        run: mise run test-rust
-
-  test-python:
-    needs: deps
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
-        with:
-          cache: true
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: ci
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-
-
-      # Offline suite only: no TiKV cluster, integration tests stay on the
-      # stand.
-      - name: Python unit tests
-        run: mise run test-python
-
   check:
     needs: deps
     runs-on: ubuntu-26.04
@@ -151,7 +78,8 @@ jobs:
           restore-keys: uv-${{ runner.os }}-
 
       # Aggregate gate: fmt, clippy, machete, ruff, ty, deptry,
-      # import-linter, cargo test, pytest and the abi3 wheel build.
+      # import-linter, cargo test, pytest and the abi3 wheel build. mise runs
+      # the dependencies of `check` in parallel inside this job.
       - name: Full quality gate
         run: mise run check
 
