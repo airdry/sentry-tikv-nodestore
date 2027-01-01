@@ -4,8 +4,10 @@ build-backend = "maturin"
 
 [project]
 name = "sentry-tikv-nodestore"
-version = "0.7.0"
+version = "0.7.1"
 description = "Sentry NodeStorage backend for TiKV RawKV with a native PyO3 client"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = []
 

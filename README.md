@@ -1,5 +1,9 @@
 # sentry-tikv-nodestore
 
+[![PyPI Version](https://img.shields.io/pypi/v/sentry-tikv-nodestore.svg?v=2)](https://pypi.org/project/sentry-tikv-nodestore/)
+[![CI](https://github.com/airdry/sentry-tikv-nodestore/actions/workflows/ci.yml/badge.svg)](https://github.com/airdry/sentry-tikv-nodestore/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 Sentry NodeStorage backend persisting nodes in a TiKV cluster via RawKV, with a
 native PyO3 client: flat keys, native TTL retention, and zstd payload
 compression (see `docs/adr/`).
@@ -87,6 +91,16 @@ All development and test runs happen on the stand via `colima ssh`; the
 - `mise run stand -- test-integration` — Python + Rust integration tests
   against the single-node dev cluster (`deploy/tikv-dev/`).
 - `mise run stand -- test-smoke` — wheel install smoke test described above.
+
+## Changelog
+
+### 0.7.1
+
+- Package metadata now includes the README, so the PyPI project page shows
+  the full project description.
+- Added PyPI version, CI and MIT license badges to the README header.
+- License declared as MIT in `pyproject.toml`, `Cargo.toml` and the `LICENSE`
+  file.
 
 ## Releases
 
